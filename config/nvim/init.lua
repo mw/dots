@@ -1,5 +1,5 @@
-function map(mode, lhs, rhs, opts)
-    local options = { noremap = true, silent = true }
+local function map(mode, lhs, rhs, opts)
+    local options = { silent = true }
     if opts then
         options = vim.tbl_extend("force", options, opts)
     end
@@ -242,11 +242,15 @@ local plugins = {
                         "run",
                         "nixpkgs#nixd",
                     },
-                    formatting = {
-                        command = {
-                            "nix",
-                            "run",
-                            "nixpkgs#nixfmt",
+                    settings = {
+                        nixd = {
+                            formatting = {
+                                command = {
+                                    "nix",
+                                    "run",
+                                    "nixpkgs#nixfmt",
+                                },
+                            },
                         },
                     },
                 },
@@ -286,7 +290,7 @@ local plugins = {
                     settings = {
                         Lua = {
                             format = {
-                                enable = true,
+                                enable = false,
                             },
                             runtime = {
                                 version = "LuaJIT",
@@ -346,6 +350,8 @@ local plugins = {
             }
 
             -- Set up LSP servers
+            local formatting =
+                vim.api.nvim_create_augroup("formatting", { clear = false })
             local function on_attach(client, bufnr)
                 local mappings = {
                     { ",d", vim.lsp.buf.definition },
@@ -361,39 +367,39 @@ local plugins = {
                 }
                 for _, v in ipairs(mappings) do
                     local seq, cmd = v[1], v[2]
-                    vim.keymap.set("n", seq, cmd, {
-                        noremap = true,
-                        silent = true,
-                        buffer = bufnr,
-                    })
+                    map("n", seq, cmd, { buffer = bufnr })
                 end
 
                 if client.server_capabilities.documentFormattingProvider then
-                    vim.cmd([[
-                    augroup formatting
-                    au!
-                    autocmd BufWritePre <buffer> lua vim.lsp.buf.format({ async=false })
-                    augroup END
-                ]])
+                    vim.api.nvim_clear_autocmds({
+                        group = formatting,
+                        event = "BufWritePre",
+                        buffer = bufnr,
+                    })
+                    vim.api.nvim_create_autocmd("BufWritePre", {
+                        group = formatting,
+                        buffer = bufnr,
+                        callback = function(args)
+                            vim.lsp.buf.format({ bufnr = args.buf })
+                        end,
+                    })
                 end
                 if client:supports_method("textDocument/completion") then
                     vim.lsp.completion.enable(true, client.id, bufnr, {
                         autotrigger = true,
                     })
                 end
-                vim.diagnostic.config({ underline = false })
             end
 
-            local capabilities = vim.lsp.protocol.make_client_capabilities()
-            local defaults = {
+            vim.lsp.config("*", {
                 on_attach = on_attach,
-                capabilities = capabilities,
                 exit_timeout = 1000,
-            }
+            })
             for lsp, opts in pairs(servers) do
-                vim.lsp.config[lsp] = vim.tbl_extend("force", defaults, opts)
+                vim.lsp.config(lsp, opts)
             end
             vim.diagnostic.config({
+                underline = false,
                 virtual_text = {
                     prefix = "●",
                 },
@@ -519,6 +525,7 @@ local plugins = {
                 "lua",
                 "make",
                 "markdown",
+                "markdown_inline",
                 "nix",
                 "printf",
                 "python",
@@ -534,10 +541,6 @@ local plugins = {
                 "vim",
                 "vimdoc",
             }
-
-            ts.setup({
-                install_dir = vim.fs.joinpath(vim.fn.stdpath("data"), "site"),
-            })
             ts.install(languages)
 
             local group =
@@ -552,7 +555,7 @@ local plugins = {
                     end
                 end,
             })
-            vim.keymap.set({ "n", "x", "o" }, "<A-o>", function()
+            vim.keymap.set({ "n", "x", "o" }, "<m-o>", function()
                 if vim.treesitter.get_parser(nil, nil, { error = false }) then
                     require("vim.treesitter._select").select_parent(
                         vim.v.count1
@@ -563,7 +566,7 @@ local plugins = {
             end, {
                 desc = "Select parent treesitter node",
             })
-            vim.keymap.set({ "n", "x", "o" }, "<A-i>", function()
+            vim.keymap.set({ "x", "o" }, "<m-i>", function()
                 if vim.treesitter.get_parser(nil, nil, { error = false }) then
                     require("vim.treesitter._select").select_child(vim.v.count1)
                 else
@@ -706,13 +709,9 @@ local plugins = {
             map("n", "<leader>:", function()
                 snacks.picker.command_history()
             end, { desc = "Command History" })
-            vim.keymap.set({ "n", "x" }, "<leader>g", function()
+            map({ "n", "x" }, "<leader>g", function()
                 snacks.picker.grep_word()
-            end, {
-                desc = "Visual selection or word",
-                noremap = true,
-                silent = true,
-            })
+            end, { desc = "Visual selection or word" })
             map("n", "<leader>si", function()
                 snacks.picker.icons()
             end, { desc = "Icons" })
@@ -737,15 +736,6 @@ local plugins = {
             map("n", "Q", function()
                 snacks.bufdelete()
             end, { desc = "Delete Buffer" })
-            local function show_git_diff_commit(picker, item)
-                picker:close()
-                if item and item.commit then
-                    vim.schedule(function()
-                        set_tmux_zoom(true)
-                        vim.cmd.DiffviewOpen(item.commit .. "^!")
-                    end)
-                end
-            end
         end,
     },
     {
@@ -753,7 +743,7 @@ local plugins = {
         function()
             require("auto-session").setup({
                 log_level = "error",
-                auto_session_suppress_dirs = { "~/" },
+                suppressed_dirs = { "~/" },
             })
         end,
     },
@@ -808,7 +798,7 @@ local plugins = {
                             function()
                                 local col = vim.fn.col(".")
                                 if col > 80 then
-                                    return tostring("󰦪")
+                                    return "󰦪"
                                 end
                                 return ""
                             end,
@@ -891,10 +881,7 @@ local options = {
     },
     fillchars = "diff: ",
     foldenable = false,
-    hidden = true,
-    hlsearch = true,
     ignorecase = true,
-    joinspaces = false,
     laststatus = 3,
     mouse = "a",
     pumblend = 8,
@@ -909,7 +896,6 @@ local options = {
     showmatch = true,
     showmode = false,
     smartcase = true,
-    smarttab = true,
     splitright = true,
     showtabline = 0,
     termguicolors = true,
@@ -919,7 +905,6 @@ local options = {
     wildignore = "*.o,*.bak,*.pyc,*.swp,.git,node_modules",
     wildmode = "list:longest",
     winborder = "rounded",
-    writebackup = true,
 
     -- buffer options
     expandtab = true,
@@ -985,12 +970,6 @@ vim.cmd("highlight ExtraWhitespace guibg=#403050")
 vim.cmd("match ExtraWhitespace /\\s\\+$/")
 
 -- toggle diagnostics
-local diagnostics_active = true
 map("n", "<m-d>", function()
-    diagnostics_active = not diagnostics_active
-    if diagnostics_active then
-        vim.diagnostic.show()
-    else
-        vim.diagnostic.hide()
-    end
+    vim.diagnostic.enable(not vim.diagnostic.is_enabled())
 end)

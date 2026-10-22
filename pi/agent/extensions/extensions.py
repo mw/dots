@@ -30,7 +30,6 @@ from microsandbox import (
     SandboxHandle,
     SandboxNotFoundError,
     SandboxStatus,
-    Snapshot,
     StatVirtualization,
 )
 from pydantic import BaseModel, ConfigDict
@@ -517,9 +516,8 @@ class SandboxManager:
 
     def __init__(self, cwd: str = CWD) -> None:
         self.cwd = cwd
-        # Serializes sandbox/snapshot lifecycle operations. Requests are
-        # handled concurrently, so without this two tasks can both observe a
-        # missing sandbox/snapshot and collide creating it.
+        # Serialize lifecycle operations so concurrent requests cannot both
+        # observe a missing sandbox and collide creating it.
         self._lock = asyncio.Lock()
 
     @functools.cached_property
@@ -549,10 +547,6 @@ class SandboxManager:
         h.update(self.cwd.encode())
         h.update(self.image_tag.encode())
         return f"pi-{h.hexdigest()[:12]}"
-
-    @property
-    def snapshot_name(self) -> str:
-        return f"snap-{self.image_tag.split(':')[1]}"
 
     async def ensure_image(self) -> str:
         """Import the Nix image into the SDK's image cache if missing."""
@@ -621,40 +615,6 @@ class SandboxManager:
         except SandboxNotFoundError:
             return None
 
-    async def ensure_snapshot(self, rebuild: bool = False) -> str:
-        """
-        Ensure a snapshot of the base image exists.
-
-        Caller must hold `self._lock`. Snapshots are keyed by image tag,
-        so they are shared across sandboxes and concurrent pi processes.
-        """
-        snap = self.snapshot_name
-        if rebuild:
-            with suppress(MicrosandboxError):
-                await Snapshot.remove(snap, force=True)
-        elif any(h.name == snap for h in await Snapshot.list()):
-            return snap
-
-        tag = await self.ensure_image()
-
-        base_name = f"base-{self.name}"
-        try:
-            base = await Sandbox.create(
-                base_name,
-                image=Image.oci(tag, root_disk=DISK_SIZE_MIB),
-                memory=MEMORY_MIB,
-                replace=True,
-            )
-            await base.stop()
-            # Snapshot.create stages the artifact and swaps it in atomically,
-            # so force=True is idempotent even when another pi process builds
-            # the same snapshot concurrently.
-            await Snapshot.create(snap, from_sandbox=base_name, force=True)
-        finally:
-            with suppress(MicrosandboxError):
-                await Sandbox.remove(base_name)
-        return snap
-
     async def get(self, extra_dirs: list[DirEntry] | None = None):
         """
         Get or create the sandbox.
@@ -680,15 +640,17 @@ class SandboxManager:
             for d in dirs:
                 volumes[f"/src/{d.name}"] = _bind_mount(d.host_path, readonly=True)
 
-            snap = await self.ensure_snapshot()
-
-            try:
-                sb = await self._create(snap, volumes)
-            except MicrosandboxError:
-                # The snapshot may be stale or corrupt (e.g. left behind by
-                # an interrupted build or an msb upgrade); rebuild it once.
-                snap = await self.ensure_snapshot(rebuild=True)
-                sb = await self._create(snap, volumes)
+            tag = await self.ensure_image()
+            sb = await Sandbox.create(
+                self.name,
+                image=Image.oci(tag, root_disk=DISK_SIZE_MIB),
+                detached=True,
+                replace=True,
+                memory=MEMORY_MIB,
+                volumes=volumes,
+                workdir=GUEST_WORKSPACE,
+                labels={"pi.cwd": self.cwd},
+            )
 
             # Remove stale sandboxes from previous image tags for this cwd.
             for old in await self.sandboxes(labels={"pi.cwd": self.cwd}):
@@ -697,18 +659,6 @@ class SandboxManager:
 
             await self.prune_old_images()
             return sb, True
-
-    async def _create(self, snap: str, volumes: dict[str, MountConfig]):
-        return await Sandbox.create(
-            self.name,
-            from_snapshot=snap,
-            detached=True,
-            replace=True,
-            memory=MEMORY_MIB,
-            volumes=volumes,
-            workdir=GUEST_WORKSPACE,
-            labels={"pi.cwd": self.cwd},
-        )
 
     @staticmethod
     async def _remove_sandbox(name: str, handle=None) -> None:
@@ -922,8 +872,8 @@ async def _handle_bash(req_id: int, args: dict[str, Any]) -> None:
         handle = await sb.exec_stream("bash", ["-s"], stdin=args["command"].encode())
         code = 1
         try:
-            # exec_stream() does not enforce the timeout itself (msb 0.6.17),
-            # so apply a client-side deadline and kill the process on expiry.
+            # Keep a client-side deadline to report timeouts as exit code 124;
+            # exec_stream's timeout reports the killed process's exit code.
             async with asyncio.timeout(timeout):
                 async for event in handle:
                     if event.event_type in ("stdout", "stderr"):
