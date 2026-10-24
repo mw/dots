@@ -53,21 +53,5 @@ merge-tool-edits-conflict-markers = true
 [aliases]
 jjui = ["util", "exec", "--", "jjui"]
 
-# temporary hack until jj adds colocated workspaces
-workspace-add = [
-  "util",
-  "exec",
-  "--",
-  "sh",
-  "-c",
-  '''
-set -eu
-jj workspace add "$1"
-cd "$1"
-echo "gitdir: $(jj git root)" > .git
-''',
-  "",
-]
-
 [git]
 private-commits = '''description('private:*')'''
