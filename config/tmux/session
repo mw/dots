@@ -14,7 +14,7 @@ case "$1" in
       pick && !target { target = $0 }
       END { print (target ? target : first) }
     ')
-    if [ -n "$target" ]; then tmux switch-client -t "$target"; fi
+    if [ -n "$target" ]; then tmux switch-client -t "$target:"; fi
     ;;
 
   previous)
@@ -23,7 +23,7 @@ case "$1" in
       { prev = $0 }
       END { print (target ? target : prev) }
     ')
-    if [ -n "$target" ]; then tmux switch-client -t "$target"; fi
+    if [ -n "$target" ]; then tmux switch-client -t "$target:"; fi
     ;;
 
   pick)
@@ -40,7 +40,7 @@ case "$1" in
       fzf \
         --preview-window '70%' \
         --reverse \
-        --preview 'tmux capture-pane -ept {}' \
-        --bind 'enter:execute(tmux switch-client -t {})+accept'
+        --preview 'tmux capture-pane -ept {}:' \
+        --bind 'enter:execute(tmux switch-client -t {}:)+accept'
     ;;
 esac
