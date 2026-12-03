@@ -43,7 +43,7 @@ interface PendingRequest {
 }
 
 class PyProcess {
-  private child = spawn("uv", ["run", SCRIPT, "serve"], {
+  private child = spawn("uv", ["run", "--frozen", SCRIPT, "serve"], {
     stdio: ["pipe", "pipe", "pipe"],
   });
   private nextId = 1;

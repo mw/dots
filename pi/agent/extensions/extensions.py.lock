@@ -92,14 +92,25 @@ wheels = [
 
 [[package]]
 name = "microsandbox"
-version = "0.7.8"
+version = "0.8.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "microsandbox-core" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e6/2e/18377732b03fc79d4ba0ac8b42294fbb04a72189a6b5f9e3d850cef7656c/microsandbox-0.8.3-cp310-abi3-macosx_14_0_arm64.whl", hash = "sha256:cacfdfbf582f25caf0326e10f66b61da5da250854298ee60e7838b272c0514ca", size = 52154945, upload-time = "2026-11-26T07:45:12.932Z" },
+    { url = "https://files.pythonhosted.org/packages/1d/f8/c2e0da59f0b5a5f40244eb90bd8f9fcd687d1a73f3d9d73b5361b748f8d9/microsandbox-0.8.3-cp310-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:375661ba1885129bc70df0f3ac6b87bd213cfe6eca285c0200875383b2af9fa5", size = 55714004, upload-time = "2026-11-26T07:45:19.778Z" },
+    { url = "https://files.pythonhosted.org/packages/03/28/405d9a0be8c8afbb5a296de27b0cc437668f3c577a113aba4c3e0ac682b6/microsandbox-0.8.3-cp310-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:6475e9c63241c2ed2bbc32dd639a633537ada478b9fe6c1e88fee7c38a22ca07", size = 54700694, upload-time = "2026-11-26T07:45:26.081Z" },
+    { url = "https://files.pythonhosted.org/packages/4e/77/37d9ad32a84c0b65c675ac7f5dbe9ce620d7be18affd434c0b8d11b10889/microsandbox-0.8.3-cp310-abi3-win_amd64.whl", hash = "sha256:d8690dcc4476cd5a9ad86db38f43fe46e15c6327e5fb037ee30b23878961e264", size = 51055067, upload-time = "2026-11-26T07:45:34.688Z" },
+    { url = "https://files.pythonhosted.org/packages/0f/14/6d4f7e08ed19ec802260eefc0fc1e344145dec28a7568eeab4cec16285d9/microsandbox-0.8.3-cp310-abi3-win_arm64.whl", hash = "sha256:13f990ba1b357918afb22b047b5eae4089c67db3e538750337215a4473da5739", size = 52336223, upload-time = "2026-11-26T07:45:41.127Z" },
+]
+
+[[package]]
+name = "microsandbox-core"
+version = "0.8.3"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/41/d0/a738e7092da54b67bc7b1b7572d822e035d1a312deeeb61be348a5f039c6/microsandbox-0.7.8-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:456e10334a0d20c21a1731d8fb1fc8837508b5e397d08ebf17e83bc69d65e075", size = 45555766, upload-time = "2026-10-09T16:58:22.905Z" },
-    { url = "https://files.pythonhosted.org/packages/3b/59/98c3cb6c1d94d38bb322fcbb26ce12c7499a2103b68aa928b7ef685b00d2/microsandbox-0.7.8-cp310-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:74a151a7748dc34ac806fe4a17640d6334201201f371d6b585af81351629d53c", size = 48300627, upload-time = "2026-10-09T16:58:28.072Z" },
-    { url = "https://files.pythonhosted.org/packages/93/47/54b66fc7b5fdbb510a55a5ed7f095413e645374f22246095caa2a9790048/microsandbox-0.7.8-cp310-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:b7a34876693785a664c864b1920bf413d78f3503a74ca39ea06a551c42fa5b62", size = 46229772, upload-time = "2026-10-09T16:58:32.366Z" },
-    { url = "https://files.pythonhosted.org/packages/a9/c1/4dfe280531c584a416bf5c0e199d91fe6cd08197a7407c8ea10fb3809bf0/microsandbox-0.7.8-cp310-abi3-win_amd64.whl", hash = "sha256:88b93927ab5ba94bec43d0fde3fbe7a263646a602a6b6f17350c6c66ef89320d", size = 43192980, upload-time = "2026-10-09T16:58:37.054Z" },
-    { url = "https://files.pythonhosted.org/packages/5a/79/0bcbcaf4f552810ad0cbc534ef45e2d0b42ee88b1cd6cb6964e5d21ee704/microsandbox-0.7.8-cp310-abi3-win_arm64.whl", hash = "sha256:64a9151bba37c4314d62b850dc4d5d2be27ee675c170e322bde4db121ab54509", size = 45530732, upload-time = "2026-10-09T16:58:41.193Z" },
+    { url = "https://files.pythonhosted.org/packages/08/2c/8cf835f960a683d5782e7d0c3945c0bc3abfe79b5d3f905a027bfca682a3/microsandbox_core-0.8.3-py3-none-any.whl", hash = "sha256:0acea53725f0da5b9b0e0b92946f500fb25d9a8a6db0b24ea84a52568c720ce5", size = 43629, upload-time = "2026-11-26T07:45:43.243Z" },
 ]
 
 [[package]]

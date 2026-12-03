@@ -1,13 +1,9 @@
-# Sandbox image for microsandbox: always Linux, at the host CPU arch so the
-# guest VM runs natively. The image is assembled with host-platform tools, so
-# no Linux builder is needed on macOS: the Linux packages in `contents` are
-# substituted from the binary cache rather than built. Shim files (/bin/sh,
-# /usr/bin/env, the ELF loader, /etc/passwd, certs) are created in extraCommands
-# for the same reason -- dockerTools' helpers would need a Linux builder.
-{ system ? builtins.currentSystem
-, linuxSystem ? builtins.replaceStrings [ "darwin" ] [ "linux" ] system
-, pkgs ? import <nixpkgs> { inherit system; }
-, linuxPkgs ? if linuxSystem == system then pkgs else import <nixpkgs> { system = linuxSystem; }
+# Sandbox image for microsandbox, must be buildable on both linux and macOS.
+{
+  system ? builtins.currentSystem,
+  linuxSystem ? builtins.replaceStrings [ "darwin" ] [ "linux" ] system,
+  pkgs ? import <nixpkgs> { inherit system; },
+  linuxPkgs ? if linuxSystem == system then pkgs else import <nixpkgs> { system = linuxSystem; },
 }:
 
 pkgs.dockerTools.buildLayeredImage {
@@ -56,4 +52,3 @@ pkgs.dockerTools.buildLayeredImage {
     ];
   };
 }
-

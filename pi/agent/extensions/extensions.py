@@ -15,20 +15,22 @@ import subprocess
 import sys
 import tempfile
 import time
-from contextlib import asynccontextmanager, suppress
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
 import httpx
 from microsandbox import (
+    ExecEventType,
     Image,
-    ImageNotFoundError,
     MicrosandboxError,
     MountConfig,
     MountKind,
+    PullPolicy,
     Sandbox,
-    SandboxHandle,
+    Sandboxes,
     SandboxNotFoundError,
+    SandboxReplacedError,
     SandboxStatus,
     StatVirtualization,
 )
@@ -153,8 +155,8 @@ async def _dump_extract(resp: dict[str, Any]) -> str:
     fd, fpath = tempfile.mkstemp(dir="/tmp", prefix="extract_", suffix=".json")
     os.close(fd)
     os.unlink(fpath)
-    async with sbm.session() as sb:
-        await sb.fs.write(fpath, json.dumps(resp, indent=2).encode("utf-8"))
+    sb = await sbm.get()
+    await sb.fs.write(fpath, json.dumps(resp, indent=2).encode("utf-8"))
     return f"Results saved to `{fpath}`."
 
 
@@ -548,20 +550,15 @@ class SandboxManager:
         h.update(self.image_tag.encode())
         return f"pi-{h.hexdigest()[:12]}"
 
-    async def ensure_image(self) -> str:
-        """Import the Nix image into the SDK's image cache if missing."""
+    async def load_image(self) -> str:
         tag = self.image_tag
-        try:
-            await Image.get(tag)
-        except ImageNotFoundError:
-            # Image.load accepts uncompressed archives; Nix produces a gzip tarball.
-            with (
-                gzip.open(self.image_path, "rb") as source,
-                tempfile.NamedTemporaryFile(suffix=".tar") as archive,
-            ):
-                shutil.copyfileobj(source, archive)
-                archive.flush()
-                await Image.load(archive.name, tag=tag)
+        with (
+            gzip.open(self.image_path, "rb") as source,
+            tempfile.NamedTemporaryFile(suffix=".tar") as archive,
+        ):
+            shutil.copyfileobj(source, archive)
+            archive.flush()
+            await Image.load(archive.name, tag=tag)
         return tag
 
     @staticmethod
@@ -578,118 +575,92 @@ class SandboxManager:
             with suppress(MicrosandboxError):
                 await img.remove()
 
-    @staticmethod
-    async def sandboxes(labels: dict[str, str] | None = None) -> list[SandboxHandle]:
-        sandboxes: list[SandboxHandle] = []
+    @functools.cached_property
+    def local(self) -> Sandboxes:
+        return Sandbox.local()
+
+    async def sandboxes(self) -> list[Sandbox]:
+        sandboxes: list[Sandbox] = []
         cursor = None
         while True:
-            page = await Sandbox.list_with(cursor=cursor, labels=labels)
+            page = await self.local.list(cursor=cursor, labels={"pi.cwd": self.cwd})
             sandboxes.extend(page.sandboxes)
             if page.next_cursor is None:
                 return sandboxes
             cursor = page.next_cursor
 
-    @staticmethod
-    def dirs_from_config(cfg: dict[str, Any]) -> list[DirEntry]:
-        dirs: list[DirEntry] = []
-        for m in cfg.get("mounts", []):
-            if m.get("type") != "Bind":
-                continue
-            guest = m.get("guest", "")
-            if not guest.startswith("/src/"):
-                continue
-            name = guest[len("/src/") :]
-            if not name or "/" in name:
-                continue
-            dirs.append(DirEntry(name=name, host_path=m["host"]))
-        return dirs
-
     async def load_dirs(self) -> list[DirEntry]:
-        for handle in await self.sandboxes(labels={"pi.cwd": self.cwd}):
-            return self.dirs_from_config(handle.config())
+        for sb in await self.sandboxes():
+            config = await sb.config()
+            return [
+                DirEntry(name=name, host_path=m["host"])
+                for m in config["spec"]["mounts"]
+                if m["type"] == "Bind"
+                and m["guest"].startswith("/src/")
+                and (name := m["guest"][len("/src/") :])
+                and "/" not in name
+            ]
         return []
 
-    async def find(self):
+    async def find(self) -> Sandbox | None:
         try:
-            return await Sandbox.get(self.name)
+            return await self.local.get(self.name)
         except SandboxNotFoundError:
             return None
 
-    async def get(self, extra_dirs: list[DirEntry] | None = None):
-        """
-        Get or create the sandbox.
-
-        Returns `(handle, owns)` where `owns` is True when this call
-        started or created the sandbox (and the caller should detach after
-        use).
-        """
+    async def get(self) -> Sandbox:
         async with self._lock:
-            handle = await self.find()
-            if handle:
-                try:
-                    if handle.status == SandboxStatus.RUNNING:
-                        return await handle.connect(), False
-                    return await handle.start(detached=True), True
-                except MicrosandboxError:
-                    # Stale or broken sandbox (e.g. removed or stopped by
-                    # another process); recreate it below.
-                    await self._remove_sandbox(self.name)
+            sb = await self.find()
+            if sb is None:
+                return await self._create(await self.load_dirs())
+            try:
+                await sb.ensure_running()
+            except MicrosandboxError:
+                dirs = await self.load_dirs()
+                with suppress(SandboxNotFoundError, SandboxReplacedError):
+                    await sb.destroy(force=True)
+                return await self._create(dirs)
+            await sb.detach()
+            return sb
 
-            dirs = extra_dirs if extra_dirs is not None else await self.load_dirs()
-            volumes = {GUEST_WORKSPACE: _bind_mount(self.cwd)}
-            for d in dirs:
-                volumes[f"/src/{d.name}"] = _bind_mount(d.host_path, readonly=True)
-
-            tag = await self.ensure_image()
-            sb = await Sandbox.create(
-                self.name,
-                image=Image.oci(tag, root_disk=DISK_SIZE_MIB),
-                detached=True,
-                replace=True,
-                memory=MEMORY_MIB,
-                volumes=volumes,
-                workdir=GUEST_WORKSPACE,
-                labels={"pi.cwd": self.cwd},
-            )
-
-            # Remove stale sandboxes from previous image tags for this cwd.
-            for old in await self.sandboxes(labels={"pi.cwd": self.cwd}):
-                if old.name != self.name:
-                    await self._remove_sandbox(old.name, handle=old)
-
-            await self.prune_old_images()
-            return sb, True
-
-    @staticmethod
-    async def _remove_sandbox(name: str, handle=None) -> None:
-        with suppress(MicrosandboxError):
-            handle = handle or await Sandbox.get(name)
-            if handle.status == SandboxStatus.RUNNING:
-                await handle.kill()
-        with suppress(MicrosandboxError):
-            await Sandbox.remove(name)
-
-    @asynccontextmanager
-    async def session(self):
-        sb, owns = await self.get()
-        try:
-            yield sb
-        finally:
-            if owns:
-                await sb.detach()
+    async def _create(self, dirs: list[DirEntry]) -> Sandbox:
+        tag = await self.load_image()
+        sb = await self.local.connect_or_create(
+            self.name,
+            image=Image.oci(tag, root_disk=DISK_SIZE_MIB),
+            pull_policy=PullPolicy.NEVER,
+            detached=True,
+            memory=MEMORY_MIB,
+            volumes={
+                GUEST_WORKSPACE: _bind_mount(self.cwd),
+                **{
+                    f"/src/{d.name}": _bind_mount(d.host_path, readonly=True)
+                    for d in dirs
+                },
+            },
+            workdir=GUEST_WORKSPACE,
+            labels={"pi.cwd": self.cwd},
+        )
+        for old in await self.sandboxes():
+            if old.name != self.name:
+                with suppress(MicrosandboxError):
+                    await old.destroy(force=True)
+        await self.prune_old_images()
+        return sb
 
     async def shutdown(self) -> None:
-        handle = await self.find()
-        if handle and handle.status == SandboxStatus.RUNNING:
+        sb = await self.find()
+        if sb is not None:
             with suppress(MicrosandboxError):
-                await handle.request_stop()
+                if await sb.status() == SandboxStatus.RUNNING:
+                    await sb.request_stop()
 
-    async def recreate(self, extra_dirs: list[DirEntry] | None = None) -> None:
-        await self._remove_sandbox(self.name)
-
-        sb, owns = await self.get(extra_dirs=extra_dirs)
-        if owns:
-            await sb.detach()
+    async def recreate(self, dirs: list[DirEntry]) -> None:
+        async with self._lock:
+            sb = await self.find()
+            if sb is not None:
+                await sb.destroy(force=True)
+            await self._create(dirs)
 
 
 sbm = SandboxManager()
@@ -804,8 +775,8 @@ class ReadFile(Subcommand):
     name = "read_file"
 
     async def handle(self, args: dict[str, Any]) -> str:
-        async with sbm.session() as sb:
-            data = await sb.fs.read(args["path"])
+        sb = await sbm.get()
+        data = await sb.fs.read(args["path"])
         return base64.b64encode(data).decode()
 
 
@@ -814,8 +785,8 @@ class WriteFile(Subcommand):
     name = "write_file"
 
     async def handle(self, args: dict[str, Any]) -> None:
-        async with sbm.session() as sb:
-            await sb.fs.write(args["path"], args["content"].encode("utf-8"))
+        sb = await sbm.get()
+        await sb.fs.write(args["path"], args["content"].encode("utf-8"))
 
 
 @register_subcommand
@@ -823,8 +794,8 @@ class Access(Subcommand):
     name = "access"
 
     async def handle(self, args: dict[str, Any]) -> None:
-        async with sbm.session() as sb:
-            result = await sb.shell(f"test -r {shlex.quote(args['path'])}")
+        sb = await sbm.get()
+        result = await sb.shell(f"test -r {shlex.quote(args['path'])}")
         if not result.success:
             raise FileNotFoundError(f"File not accessible: {args['path']}")
 
@@ -834,8 +805,8 @@ class Mkdir(Subcommand):
     name = "mkdir"
 
     async def handle(self, args: dict[str, Any]) -> None:
-        async with sbm.session() as sb:
-            await sb.fs.mkdir(args["path"])
+        sb = await sbm.get()
+        await sb.fs.mkdir(args["path"])
 
 
 @register_subcommand
@@ -844,10 +815,10 @@ class DetectMime(Subcommand):
 
     async def handle(self, args: dict[str, Any]) -> str:
         path = args["path"]
-        async with sbm.session() as sb:
-            result = await sb.shell(
-                f"file --mime-type -b {shlex.quote(path)} 2>/dev/null || true"
-            )
+        sb = await sbm.get()
+        result = await sb.shell(
+            f"file --mime-type -b {shlex.quote(path)} 2>/dev/null || true"
+        )
         mime = result.stdout_text.strip()
         if mime.startswith("image/"):
             return mime
@@ -868,33 +839,31 @@ class DetectMime(Subcommand):
 
 async def _handle_bash(req_id: int, args: dict[str, Any]) -> None:
     timeout = args.get("timeout")
-    async with sbm.session() as sb:
-        handle = await sb.exec_stream("bash", ["-s"], stdin=args["command"].encode())
-        code = 1
-        try:
-            # Keep a client-side deadline to report timeouts as exit code 124;
-            # exec_stream's timeout reports the killed process's exit code.
-            async with asyncio.timeout(timeout):
-                async for event in handle:
-                    if event.event_type in ("stdout", "stderr"):
-                        _write_line(
-                            {
-                                "id": req_id,
-                                "data": base64.b64encode(event.data).decode(),
-                            }
-                        )
-                    elif event.event_type == "exited":
-                        code = event.code if event.code is not None else 1
-                        break
-        except (TimeoutError, asyncio.CancelledError) as error:
-            with suppress(MicrosandboxError):
-                await handle.kill()
-                async for _ in handle:  # drain until exited
-                    pass
-            if isinstance(error, asyncio.CancelledError):
-                raise
-            code = 124
-        _write_line({"id": req_id, "done": True, "exitCode": code})
+    sb = await sbm.get()
+    handle = await sb.exec_stream("bash", ["-s"], stdin=args["command"].encode())
+    try:
+        # Enforce the deadline locally so a timeout still reports exit code 124.
+        async with asyncio.timeout(timeout):
+            async for event in handle:
+                if (
+                    event.event_type in (ExecEventType.STDOUT, ExecEventType.STDERR)
+                    and event.data
+                ):
+                    _write_line(
+                        {
+                            "id": req_id,
+                            "data": base64.b64encode(event.data).decode(),
+                        }
+                    )
+            code, _ = await handle.wait()
+    except (TimeoutError, asyncio.CancelledError) as error:
+        with suppress(MicrosandboxError):
+            await handle.kill()
+            await handle.wait()
+        if isinstance(error, asyncio.CancelledError):
+            raise
+        code = 124
+    _write_line({"id": req_id, "done": True, "exitCode": code})
 
 
 async def _handle_request(req_id: int, method: str, params: dict[str, Any]) -> None:
