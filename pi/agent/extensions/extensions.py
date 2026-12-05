@@ -24,6 +24,7 @@ from microsandbox import (
     ExecEventType,
     Image,
     MicrosandboxError,
+    ModificationPolicy,
     MountConfig,
     MountKind,
     PullPolicy,
@@ -44,11 +45,6 @@ KAGI_BASE_URL = "https://kagi.com/api/v1"
 CWD = os.getcwd()
 SANDBOX_NIX = Path(__file__).resolve().parent / "sandbox.nix"
 HIDDEN_TOOLS = ["find", "grep"]
-
-
-class DirEntry(BaseModel):
-    name: str
-    host_path: str
 
 
 def _xattrs_supported(path: str) -> bool:
@@ -433,7 +429,7 @@ class Dirs(Command):
             return {"error": "Usage: /dirs add <name> <host-path>"}
 
         name, host_path = args
-        if not name or "/" in name:
+        if name in ("", ".", "..") or "/" in name:
             return {"error": f"Invalid name {name!r}: must be a single path segment"}
 
         abs_host = os.path.abspath(os.path.expanduser(host_path))
@@ -441,10 +437,7 @@ class Dirs(Command):
             return {"error": f"Not a directory: {abs_host}"}
 
         guest_path = f"/src/{name}"
-        dirs = [d for d in await sbm.load_dirs() if d.name != name]
-        dirs.append(DirEntry(name=name, host_path=abs_host))
-
-        await sbm.recreate(dirs)
+        await sbm.add_dir(guest_path, abs_host)
 
         return {
             "actions": [
@@ -457,18 +450,15 @@ class Dirs(Command):
         }
 
     async def _reset(self) -> dict[str, Any]:
-        dirs = await sbm.load_dirs()
-        if not dirs:
+        removed = await sbm.reset_dirs()
+        if not removed:
             return {"text": "No /src directories are currently mounted."}
 
-        await sbm.recreate([])
-
-        removed = ", ".join(f"/src/{d.name}" for d in dirs)
         return {
             "actions": [
                 {
                     "type": "notify",
-                    "message": f"Unmounted: {removed}",
+                    "message": f"Unmounted: {', '.join(removed)}",
                     "level": "info",
                 },
             ],
@@ -479,7 +469,7 @@ class Dirs(Command):
         if not dirs:
             return {"text": "No /src directories are currently mounted."}
 
-        lines = [f"/src/{d.name} ← {d.host_path} (read-only)" for d in dirs]
+        lines = [f"{guest} ← {host} (read-only)" for guest, host in dirs.items()]
         return {"text": "\n".join(lines)}
 
 
@@ -589,18 +579,18 @@ class SandboxManager:
                 return sandboxes
             cursor = page.next_cursor
 
-    async def load_dirs(self) -> list[DirEntry]:
-        for sb in await self.sandboxes():
-            config = await sb.config()
-            return [
-                DirEntry(name=name, host_path=m["host"])
-                for m in config["spec"]["mounts"]
-                if m["type"] == "Bind"
-                and m["guest"].startswith("/src/")
-                and (name := m["guest"][len("/src/") :])
-                and "/" not in name
-            ]
-        return []
+    async def load_dirs(self) -> dict[str, str]:
+        sandboxes = await self.sandboxes()
+        if not sandboxes:
+            return {}
+        # Carry mounts over from the previous image if this one is new.
+        sb = next((sb for sb in sandboxes if sb.name == self.name), sandboxes[0])
+        config = await sb.config()
+        return {
+            m["guest"]: m["host"]
+            for m in config["spec"]["mounts"]
+            if m["type"] == "Bind" and Path(m["guest"]).parent == Path("/src")
+        }
 
     async def find(self) -> Sandbox | None:
         try:
@@ -623,7 +613,7 @@ class SandboxManager:
             await sb.detach()
             return sb
 
-    async def _create(self, dirs: list[DirEntry]) -> Sandbox:
+    async def _create(self, dirs: dict[str, str]) -> Sandbox:
         tag = await self.load_image()
         sb = await self.local.connect_or_create(
             self.name,
@@ -634,8 +624,8 @@ class SandboxManager:
             volumes={
                 GUEST_WORKSPACE: _bind_mount(self.cwd),
                 **{
-                    f"/src/{d.name}": _bind_mount(d.host_path, readonly=True)
-                    for d in dirs
+                    guest: _bind_mount(host, readonly=True)
+                    for guest, host in dirs.items()
                 },
             },
             workdir=GUEST_WORKSPACE,
@@ -655,12 +645,28 @@ class SandboxManager:
                 if await sb.status() == SandboxStatus.RUNNING:
                     await sb.request_stop()
 
-    async def recreate(self, dirs: list[DirEntry]) -> None:
+    async def add_dir(self, guest: str, host: str) -> None:
         async with self._lock:
             sb = await self.find()
-            if sb is not None:
-                await sb.destroy(force=True)
-            await self._create(dirs)
+            if sb is None:
+                await self._create(await self.load_dirs() | {guest: host})
+                return
+            await sb.modify(
+                mounts={guest: _bind_mount(host, readonly=True)},
+                policy=ModificationPolicy.RESTART,
+            )
+
+    async def reset_dirs(self) -> list[str]:
+        async with self._lock:
+            paths = list(await self.load_dirs())
+            if not paths:
+                return []
+            sb = await self.find()
+            if sb is None:
+                await self._create({})
+            else:
+                await sb.modify(mounts_rm=paths, policy=ModificationPolicy.RESTART)
+            return paths
 
 
 sbm = SandboxManager()
@@ -714,7 +720,7 @@ class EventDispatch(Subcommand):
             dirs = await sbm.load_dirs()
             mount_lines = [guest_line]
             if dirs:
-                mounts = ", ".join(f"/src/{d.name} ← {d.host_path}" for d in dirs)
+                mounts = ", ".join(f"{guest} ← {host}" for guest, host in dirs.items())
                 mount_lines.append(f"Additional read-only mounts: {mounts}")
             extra = "\n".join(mount_lines)
             system_prompt = event.get("systemPrompt", "")

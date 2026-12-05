@@ -54,6 +54,7 @@ local WORDCHARS=${WORDCHARS//[\/#]}
 
 alias clip='tmux load-buffer -w -'
 alias py="uv run --python 3.12 python"
+alias jq="sjq"
 pi() {
     pnpm dlx --config.ignore-scripts=true \
         --config.minimum-release-age=2880 -y \

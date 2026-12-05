@@ -733,7 +733,7 @@ local plugins = {
             map("n", "<leader>W", function()
                 snacks.picker.diagnostics()
             end, { desc = "LSP Diagnostics" })
-            map("n", "Q", function()
+            map("n", "<leader>q", function()
                 snacks.bufdelete()
             end, { desc = "Delete Buffer" })
         end,

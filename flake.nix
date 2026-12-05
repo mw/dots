@@ -3,10 +3,15 @@
 
   inputs = {
     nixpkgs.url = "https://flakehub.com/f/DeterminateSystems/nixpkgs-weekly/0.1";
+    nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
   };
 
   outputs =
-    { self, nixpkgs }:
+    {
+      self,
+      nixpkgs,
+      nixpkgs-unstable,
+    }:
     let
       systems = [
         "x86_64-linux"
@@ -95,12 +100,12 @@
             in
             pkgs.stdenv.mkDerivation (final: {
               pname = "sjq";
-              version = "0.4.0";
+              version = "0.4.1";
               src = pkgs.fetchFromGitHub {
                 owner = "simdjson";
                 repo = "sjq";
                 tag = "v${final.version}";
-                hash = "sha256-PtAehlzVBpQ/2vkGUgKS0zlsRvSoC4w8W/NLPK8xg6c=";
+                hash = "sha256-O+dKEj9sJGsAWLBL9ssFBhRcz2x6eR4o9WO3GWoXUzQ=";
               };
               nativeBuildInputs = [ pkgs.cmake ];
               cmakeFlags = [ "-DFETCHCONTENT_SOURCE_DIR_SIMDJSON=${simdjson}" ];
@@ -128,11 +133,10 @@
                 gnutar
                 go
                 jjui
-                jq
                 jujutsu
                 lsd
                 ncurses5
-                neovim
+                nixpkgs-unstable.legacyPackages.${system}.neovim
                 neovim-remote
                 nmap
                 openssh
