@@ -89,6 +89,20 @@
               meta.mainProgram = "msb";
             };
 
+          openssh = pkgs.openssh.overrideAttrs (
+            final: prev: {
+              version = "10.7p2";
+              src = pkgs.fetchurl {
+                url = "mirror://openbsd/OpenSSH/portable/openssh-${final.version}.tar.gz";
+                hash = "sha256-FvkQB64LlzC6+qLV8uzwheA+gV0sQoPDJbS/uyDRJGA=";
+              };
+              # The 10.6p2 build fix is included in 10.7.
+              patches = builtins.filter (
+                patch: patch.name or null != "openssh-auth-passwd-include-stdlib.patch"
+              ) prev.patches;
+            }
+          );
+
           sjq =
             let
               simdjson = pkgs.fetchFromGitHub {
@@ -110,6 +124,16 @@
               nativeBuildInputs = [ pkgs.cmake ];
               cmakeFlags = [ "-DFETCHCONTENT_SOURCE_DIR_SIMDJSON=${simdjson}" ];
             });
+
+          yubikey-agent = pkgs.yubikey-agent.overrideAttrs (prev: {
+            version = "0.2.0";
+            src = prev.src.overrideAttrs {
+              outputHash = "sha256-YIIw2pqEoG1jZs9uQfhaXM5Tfj6aXTIrpQ4UrAbY/nY=";
+            };
+            vendorHash = "sha256-yPzy0r5ogxSE6A433OalqcGVuEvtLm+Vn2fRSXfWdk4=";
+            ldflags = [ "-s" ];
+            doCheck = true;
+          });
 
           basepkgs = pkgs.buildEnv {
             name = "basepkgs";
@@ -139,7 +163,7 @@
                 nixpkgs-unstable.legacyPackages.${system}.neovim
                 neovim-remote
                 nmap
-                openssh
+                self.packages.${system}.openssh
                 pnpm
                 rclone
                 rage
@@ -153,7 +177,7 @@
                 tree-sitter
                 unzip
                 uv
-                yubikey-agent
+                self.packages.${system}.yubikey-agent
                 zoxide
                 zsh
                 self.packages.${system}.microsandbox
