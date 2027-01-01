@@ -3,15 +3,10 @@
 
   inputs = {
     nixpkgs.url = "https://flakehub.com/f/DeterminateSystems/nixpkgs-weekly/0.1";
-    nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
   };
 
   outputs =
-    {
-      self,
-      nixpkgs,
-      nixpkgs-unstable,
-    }:
+    { self, nixpkgs }:
     let
       systems = [
         "x86_64-linux"
@@ -160,7 +155,7 @@
                 jujutsu
                 lsd
                 ncurses5
-                nixpkgs-unstable.legacyPackages.${system}.neovim
+                neovim
                 neovim-remote
                 nmap
                 self.packages.${system}.openssh
